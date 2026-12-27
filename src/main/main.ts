@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, screen, session, shell } from 'electron';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { ImportResult, LyricsDoc, SearchQuery, Track } from '../shared/types';
@@ -32,6 +32,16 @@ let window: BrowserWindow | null = null;
 
 function createWindow(bounds: JsonStore<WindowBounds>): void {
   const { maximized, ...size } = bounds.data;
+  const reachable =
+    size.x !== undefined &&
+    size.y !== undefined &&
+    screen.getAllDisplays().some(({ workArea: a }) =>
+      size.x! < a.x + a.width - 80 && size.x! + size.width > a.x + 80 && size.y! >= a.y - 20 && size.y! < a.y + a.height - 40,
+    );
+  if (!reachable) {
+    delete size.x;
+    delete size.y;
+  }
   window = new BrowserWindow({
     ...size,
     minWidth: 380,
@@ -97,6 +107,9 @@ async function start(): Promise<void> {
   app.on('before-quit', () => stores.forEach((store) => store.flush()));
 
   serveMedia(library, artworkDir);
+  // Stops Chromium fetching spelling dictionaries: song titles are not prose.
+  session.defaultSession.setSpellCheckerEnabled(false);
+  session.defaultSession.setSpellCheckerLanguages([]);
 
   const need = (id: unknown): Track => {
     const track = library.get(String(id));
