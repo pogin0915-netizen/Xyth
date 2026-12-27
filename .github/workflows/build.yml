@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install ffmpeg (the tests generate real MP3 files)
+        run: choco install ffmpeg -y --no-progress
+      - run: npm test
+      - run: npm run test:e2e
+      - name: Build the installer and portable app
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Xyth-Windows
+          path: release/*.exe
+          if-no-files-found: error
+
+  live-services:
+    # Real lyrics and artwork services. Kept apart so an outage does not hide the build result.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:live
