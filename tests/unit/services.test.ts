@@ -101,6 +101,39 @@ const record = (over: object = {}) => ({
   syncedLyrics: '[00:00.50]first\n[00:01.50]second', plainLyrics: 'first\nsecond', ...over,
 });
 
+describe('rate limits', () => {
+  it('lets background work queue but keeps room for a search by hand', async () => {
+    vi.useFakeTimers();
+    try {
+      const http = new Http(async () => Response.json({}));
+      const url = 'https://itunes.apple.com/search?term=x';
+      let done = 0;
+      for (let i = 0; i < 13; i++) void http.json(url, undefined, true).then(() => done++);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(done).toBe(12);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(done).toBe(13);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('lets a search by hand through while background work holds its share', async () => {
+    vi.useFakeTimers();
+    try {
+      const http = new Http(async () => Response.json({}));
+      const url = 'https://itunes.apple.com/search?term=x';
+      for (let i = 0; i < 12; i++) void http.json(url, undefined, true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      let done = false;
+      void http.json(url).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('lyrics engine', () => {
   const engine = (http: Http) =>
     new LyricsEngine(

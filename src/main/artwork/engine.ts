@@ -112,7 +112,7 @@ export class ArtworkEngine {
       artist: query.artist.trim(),
       album: query.album.trim(),
     };
-    const settled = await Promise.allSettled(enabled.map((p) => p.search(clean)));
+    const settled = await Promise.allSettled(enabled.map((p) => p.search(clean, automatic)));
     const errors: ProviderError[] = [];
     const found = new Map<string, Found>();
     settled.forEach((outcome, i) => {

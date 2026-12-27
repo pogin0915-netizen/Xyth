@@ -17,7 +17,8 @@ export interface RawArtwork {
 export interface ArtworkProvider {
   id: 'itunes' | 'deezer' | 'musicbrainz';
   name: string;
-  search(query: SearchQuery): Promise<RawArtwork[]>;
+  /** `patient` means nobody is waiting, so queue behind rate limits instead of failing. */
+  search(query: SearchQuery, patient?: boolean): Promise<RawArtwork[]>;
 }
 
 interface ITunesResult {
@@ -37,7 +38,7 @@ export function itunes(http: Http, region: () => string): ArtworkProvider {
   return {
     id: 'itunes',
     name: 'iTunes',
-    async search(query) {
+    async search(query, patient) {
       const wantsAlbum = !query.title && !!query.album;
       const term = [query.artist, query.title || query.album].filter(Boolean).join(' ');
       if (!term) return [];
@@ -45,7 +46,7 @@ export function itunes(http: Http, region: () => string): ArtworkProvider {
         const params = new URLSearchParams({
           term: text, media: 'music', entity, limit: '15', country: region() || 'US',
         });
-        return (await http.json<ITunesResult>(`https://itunes.apple.com/search?${params}`))?.results ?? [];
+        return (await http.json<ITunesResult>(`https://itunes.apple.com/search?${params}`, undefined, patient))?.results ?? [];
       };
       const results = await run(wantsAlbum ? 'album' : 'song', term);
       if (!wantsAlbum && query.album) results.unshift(...(await run('album', `${query.artist} ${query.album}`.trim())));
@@ -80,8 +81,9 @@ interface DeezerResult {
 
 /** https://developers.deezer.com/api/search — no key, 50 calls per 5 seconds. */
 export function deezer(http: Http): ArtworkProvider {
-  const get = async (path: string, q: string) => {
-    const data = await http.json<DeezerResult>(`https://api.deezer.com/${path}?${new URLSearchParams({ q, limit: '15' })}`);
+  const get = async (path: string, q: string, patient?: boolean) => {
+    const url = `https://api.deezer.com/${path}?${new URLSearchParams({ q, limit: '15' })}`;
+    const data = await http.json<DeezerResult>(url, undefined, patient);
     // Deezer reports quota and query errors inside a 200 response.
     if (data?.error) throw new Error(data.error.message ?? 'Search failed');
     return data?.data ?? [];
@@ -90,11 +92,11 @@ export function deezer(http: Http): ArtworkProvider {
   return {
     id: 'deezer',
     name: 'Deezer',
-    async search(query) {
+    async search(query, patient) {
       const results: RawArtwork[] = [];
       if (query.album) {
         const q = [query.artist && `artist:${quoted(query.artist)}`, `album:${quoted(query.album)}`].filter(Boolean).join(' ');
-        for (const a of await get('search/album', q)) {
+        for (const a of await get('search/album', q, patient)) {
           if (!a.cover_xl) continue;
           results.push({
             source: 'deezer', id: String(a.id), album: a.title ?? '', title: '', artist: a.artist?.name ?? '',
@@ -104,7 +106,7 @@ export function deezer(http: Http): ArtworkProvider {
       }
       if (query.title || (!query.album && query.artist)) {
         const q = [query.artist, query.title].filter(Boolean).join(' ');
-        for (const t of await get('search', q)) {
+        for (const t of await get('search', q, patient)) {
           const album = t.album;
           if (!album?.cover_xl) continue;
           results.push({
@@ -140,7 +142,7 @@ export function musicbrainz(http: Http): ArtworkProvider {
   return {
     id: 'musicbrainz',
     name: 'Cover Art Archive',
-    async search(query) {
+    async search(query, patient) {
       const byAlbum = !!query.album;
       const subject = byAlbum ? query.album : query.title;
       if (!subject) return [];
@@ -149,6 +151,8 @@ export function musicbrainz(http: Http): ArtworkProvider {
       const params = new URLSearchParams({ query: parts.join(' AND '), fmt: 'json', limit: '8' });
       const data = await http.json<MbSearch>(
         `https://musicbrainz.org/ws/2/${byAlbum ? 'release' : 'recording'}/?${params}`,
+        undefined,
+        patient,
       );
       const releases = byAlbum
         ? (data?.releases ?? []).map((r) => ({ release: r, title: '', artist: credit(r) }))

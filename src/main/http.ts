@@ -40,9 +40,11 @@ export class Http {
     let start = Math.max(now, this.blockedUntil.get(host) ?? 0);
     const past = (this.history.get(host) ?? []).filter((t) => t > now - (limit?.windowMs ?? 0));
     if (limit) {
+      // Background work may only use part of the budget, so a search by hand still gets through.
+      const max = patient ? Math.ceil(limit.max * 0.66) : limit.max;
       const last = past.at(-1);
       if (last !== undefined) start = Math.max(start, last + limit.gapMs);
-      if (past.length >= limit.max) start = Math.max(start, past[past.length - limit.max]! + limit.windowMs);
+      if (past.length >= max) start = Math.max(start, past[past.length - max]! + limit.windowMs);
     }
     if (!patient && start - now > MAX_WAIT_MS) throw new HttpError(429, 'Rate limited, try again in a minute');
     past.push(start);
@@ -70,8 +72,8 @@ export class Http {
   }
 
   /** Returns null on 404. */
-  async json<T>(url: string, init?: RequestInit): Promise<T | null> {
-    const response = await this.request(url, init);
+  async json<T>(url: string, init?: RequestInit, patient = false): Promise<T | null> {
+    const response = await this.request(url, init, patient);
     if (response.status === 404) return null;
     if (!response.ok) throw new HttpError(response.status, `HTTP ${response.status}`);
     try {
