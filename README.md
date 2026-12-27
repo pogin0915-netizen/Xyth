@@ -23,10 +23,11 @@ cover, inside a Liquid Glass interface.
 ## Install on Windows
 
 **Ready-made build:** open the repository's **Actions** tab, pick the latest
-successful `build` run and download the **Xyth-Windows** artifact (GitHub asks
-you to sign in). It holds an installer and a portable `.exe`. The build is not
-code-signed, so Windows SmartScreen will warn you; choose *More info*, then
-*Run anyway*.
+`build` run whose `windows` job passed and download the **Xyth-Windows** artifact
+(GitHub asks you to sign in). It holds an installer and a portable `.exe`.
+GitHub keeps it for a limited time; **Run workflow** on the `build` workflow
+makes a fresh one. The build is not code-signed, so Windows SmartScreen will warn
+you; choose *More info*, then *Run anyway*.
 
 **From source:** install [Node.js](https://nodejs.org) 24 (22.12 or newer works)
 and Git, then:

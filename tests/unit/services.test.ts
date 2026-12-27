@@ -301,3 +301,30 @@ describe('artwork engine', () => {
     expect(calls.some((c) => c.includes('evil.example'))).toBe(false);
   });
 });
+
+describe('busy services', () => {
+  const replies = (...statuses: number[]) => {
+    let calls = 0;
+    const http = new Http(async () => {
+      const status = statuses[Math.min(calls++, statuses.length - 1)]!;
+      return status === 200 ? Response.json({ ok: true }) : new Response('', { status });
+    }, 10_000, 1);
+    return { http, calls: () => calls };
+  };
+
+  it('tries once more when a service says it is busy', async () => {
+    const { http, calls } = replies(503, 200);
+    await expect(http.json('https://example.org/a')).resolves.toEqual({ ok: true });
+    expect(calls()).toBe(2);
+  });
+
+  it('gives up after the second refusal with a message a person can act on', async () => {
+    const { http, calls } = replies(503);
+    await expect(http.json('https://example.org/a')).rejects.toThrow('Busy right now');
+    expect(calls()).toBe(2);
+    // The host is now resting, so another search does not reach it.
+    await expect(http.json('https://example.org/b')).rejects.toThrow('Rate limited');
+    expect(calls()).toBe(2);
+  });
+});
+

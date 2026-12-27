@@ -31,7 +31,11 @@ export class Http {
   private history = new Map<string, number[]>();
   private blockedUntil = new Map<string, number>();
 
-  constructor(private readonly fetchImpl: Fetch = fetch, private readonly timeoutMs = 10_000) {}
+  constructor(
+    private readonly fetchImpl: Fetch = fetch,
+    private readonly timeoutMs = 10_000,
+    private readonly busyRetryMs = 2_000,
+  ) {}
 
   /** Reserves the next permitted start time for a host. */
   private async turn(host: string, patient: boolean): Promise<void> {
@@ -52,7 +56,7 @@ export class Http {
     if (start > now) await new Promise((resolve) => setTimeout(resolve, start - now));
   }
 
-  async request(url: string, init: RequestInit = {}, patient = false): Promise<Response> {
+  async request(url: string, init: RequestInit = {}, patient = false, retried = false): Promise<Response> {
     const host = new URL(url).hostname;
     await this.turn(host, patient);
     const headers = new Headers(init.headers);
@@ -65,8 +69,14 @@ export class Http {
       throw new HttpError(0, timedOut ? 'Timed out' : 'Could not connect');
     }
     if (response.status === 429 || response.status === 503) {
-      const retry = Number(response.headers.get('retry-after')) || 30;
-      this.blockedUntil.set(host, Date.now() + retry * 1000);
+      const asked = Number(response.headers.get('retry-after')) || 0;
+      // A 503 without a long wait attached usually means "busy right now" (MusicBrainz
+      // does this under load), so wait a moment and try exactly once more.
+      if (response.status === 503 && !retried && asked <= 5) {
+        await new Promise((resolve) => setTimeout(resolve, Math.max(asked * 1000, this.busyRetryMs)));
+        return this.request(url, init, patient, true);
+      }
+      this.blockedUntil.set(host, Date.now() + (asked || 30) * 1000);
     }
     return response;
   }
@@ -75,7 +85,10 @@ export class Http {
   async json<T>(url: string, init?: RequestInit, patient = false): Promise<T | null> {
     const response = await this.request(url, init, patient);
     if (response.status === 404) return null;
-    if (!response.ok) throw new HttpError(response.status, `HTTP ${response.status}`);
+    if (!response.ok) {
+      const message = response.status === 503 ? 'Busy right now, try again shortly' : `HTTP ${response.status}`;
+      throw new HttpError(response.status, message);
+    }
     try {
       return (await response.json()) as T;
     } catch {

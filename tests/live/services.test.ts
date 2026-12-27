@@ -63,17 +63,24 @@ describe('artwork', () => {
     return settings;
   };
 
-  it.each(['itunes', 'deezer', 'musicbrainz'] as const)('%s finds and downloads the right cover', async (id) => {
+  it.for(['itunes', 'deezer', 'musicbrainz'] as const)('%s finds and downloads the right cover', { timeout: 180_000 }, async (id, { skip }) => {
     const settings = only(id);
     const cache = new ArtworkCache(join(dir, `art-${id}`));
-    const library = new Library(new JsonStore(join(dir, `library-${id}.json`), { tracks: [] }), cache);
     const song = known();
-    library.tracks.push(song);
+    const library = new Library(new JsonStore(join(dir, `library-${id}.json`), { tracks: [song] }), cache);
     const engine = new ArtworkEngine(new JsonStore(join(dir, `artwork-${id}.json`), emptyArtworkData()), cache, library,
       [itunes(http, () => 'US'), deezer(http), musicbrainz(http)], http, () => settings, () => {});
 
-    const { candidates, errors } = await engine.search(song, { title: song.title, artist: song.artist, album: song.album });
+    const query = { title: song.title, artist: song.artist, album: song.album };
+    let { candidates, errors } = await engine.search(song, query);
+    // Build machines share IP addresses, so a service can be busy through no fault of the app.
+    const busy = () => errors.some((e) => /^(Busy right now|Rate limited)/.test(e.message));
+    for (let attempt = 0; attempt < 2 && busy(); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 35_000));
+      ({ candidates, errors } = await engine.search(song, query));
+    }
     console.log(`${id}:`, candidates.length, 'candidates,', candidates.filter((c) => c.confidence !== 'uncertain').length, 'confident', errors);
+    skip(busy(), `${id} stayed busy after three tries, so it was not verified in this run`);
     expect(errors).toEqual([]);
     const confident = candidates.filter((c) => c.confidence !== 'uncertain');
     expect(confident.length).toBeGreaterThan(0);
@@ -88,7 +95,7 @@ describe('artwork', () => {
       if (saved) break;
     }
     expect(saved).toBe(true);
-    const file = join(cache.dir, library.tracks[0]!.artwork ?? song.artwork!);
+    const file = join(cache.dir, library.get(song.id)!.artwork!);
     console.log(`${id}: saved ${statSync(file).size} bytes`);
     expect(statSync(file).size).toBeGreaterThan(5_000);
   });
